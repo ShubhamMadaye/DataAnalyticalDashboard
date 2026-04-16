@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DataLens — Admin Panel</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/dashboard.css" />
+  <style>
+    .admin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+    .admin-stat { background: rgba(13,17,23,.8); border: 1px solid var(--border-2); border-radius: var(--radius); padding: 1.25rem; text-align: center; position: relative; overflow: hidden; }
+    .admin-stat::before { content:''; position:absolute; top:0; left:0; right:0; height:2px; background:linear-gradient(90deg,var(--primary),var(--accent)); }
+    .admin-stat-value { font-size: 2.2rem; font-weight: 800; color: var(--text-1); }
+    .admin-stat-label { font-size: .72rem; color: var(--text-4); text-transform: uppercase; letter-spacing: .06em; margin-top: .3rem; }
+    .admin-table { width: 100%; border-collapse: collapse; font-size: .84rem; }
+    .admin-table thead th { background: rgba(17,24,39,.95); color: var(--text-3); font-weight: 600; font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; padding: .65rem .9rem; border-bottom: 1px solid var(--border); font-family: 'Inter',sans-serif; }
+    .admin-table tbody tr { border-bottom: 1px solid rgba(30,41,59,.5); transition: background .15s; }
+    .admin-table tbody tr:hover { background: rgba(99,102,241,.05); }
+    .admin-table td { padding: .55rem .9rem; color: var(--text-2); }
+    .role-badge { font-size: .68rem; font-weight: 700; padding: .2rem .55rem; border-radius: 5px; text-transform: uppercase; letter-spacing: .04em; }
+    .role-badge.admin { background: rgba(99,102,241,.2); color: var(--primary-2); }
+    .role-badge.analyst { background: rgba(16,185,129,.15); color: var(--accent-2); }
+    .role-badge.viewer { background: rgba(148,163,184,.15); color: var(--text-3); }
+    .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+    .status-dot.active { background: var(--accent-2); }
+    .status-dot.inactive { background: var(--danger); }
+    .admin-actions select { background: var(--bg-2); border: 1px solid var(--border-2); border-radius: 6px; color: var(--text-2); padding: .25rem .5rem; font-size: .78rem; font-family: 'Inter',sans-serif; cursor: pointer; }
+    .back-link { display: inline-flex; align-items: center; gap: .4rem; color: var(--primary-2); text-decoration: none; font-size: .85rem; margin-bottom: 1rem; }
+    .back-link:hover { text-decoration: underline; }
+    .audit-entry { padding: .5rem .8rem; border-left: 3px solid var(--border); background: rgba(255,255,255,.02); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; margin-bottom: .4rem; }
+    .audit-action { font-weight: 600; color: var(--text-1); font-size: .82rem; }
+    .audit-meta { font-size: .72rem; color: var(--text-4); margin-top: .15rem; }
+  </style>
+</head>
+<body>
+<header>
+  <div class="logo">
+    <div class="logo-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg></div>
+    <div><div class="logo-text">DataLens</div><div class="logo-sub">Admin Panel</div></div>
+  </div>
+  <div class="header-right">
+    <button class="btn btn-ghost btn-sm" onclick="window.location.href='/dashboard.html'">← Dashboard</button>
+    <button class="btn btn-ghost btn-sm" onclick="logout()">🚪 Sign Out</button>
+  </div>
+</header>
+
+<div class="app-container">
+  <a href="/dashboard.html" class="back-link">← Back to Dashboard</a>
+
+  <div class="admin-grid" id="admin-stats"></div>
+
+  <div class="card">
+    <div class="card-header"><div class="card-title"><span class="card-icon">👥</span> User Management</div></div>
+    <div class="card-body" style="padding:0;overflow-x:auto">
+      <table class="admin-table" id="users-table"></table>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:1.5rem">
+    <div class="card-header"><div class="card-title"><span class="card-icon">📋</span> Audit Log (Last 50)</div></div>
+    <div class="card-body" id="audit-log" style="max-height:400px;overflow-y:auto"></div>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+
+<script src="js/api.js"></script>
+<script>
+function showToast(msg, type = 'info') {
+  const t = document.createElement('div');
+  t.className = 'toast toast-' + type;
+  t.textContent = msg;
+  document.getElementById('toast-container').appendChild(t);
+  requestAnimationFrame(() => t.classList.add('show'));
+  setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 400); }, 3500);
+}
+
+function logout() {
+  localStorage.removeItem('dl_token');
+  localStorage.removeItem('dl_user');
+  window.location.href = '/login.html';
+}
+
+(function() {
+  const saved = localStorage.getItem('datalens-theme') || 'dark';
+  document.documentElement.setAttribute('data-theme', saved);
+})();
+
+// Auth guard
+(async function() {
+  const token = localStorage.getItem('dl_token');
+  if (!token) { window.location.href = '/login.html'; return; }
+  const user = JSON.parse(localStorage.getItem('dl_user') || '{}');
+  if (user.role !== 'admin') { showToast('Admin access only', 'error'); setTimeout(() => window.location.href = '/dashboard.html', 1500); return; }
+  loadAdmin();
+})();
+
+async function loadAdmin() {
+  try {
+    // Stats
+    const stats = await apiJSON('/api/admin/stats');
+    document.getElementById('admin-stats').innerHTML = `
+      <div class="admin-stat"><div class="admin-stat-value">${stats.totalUsers}</div><div class="admin-stat-label">Total Users</div></div>
+      <div class="admin-stat"><div class="admin-stat-value">${stats.totalDatasets}</div><div class="admin-stat-label">Datasets</div></div>
+      <div class="admin-stat"><div class="admin-stat-value">${stats.totalAlerts}</div><div class="admin-stat-label">Alerts</div></div>
+    `;
+
+    // Users
+    const users = await apiJSON('/api/admin/users');
+    const tbody = users.map(u => {
+      const isActive = u.is_active ? 'active' : 'inactive';
+      return `<tr>
+        <td><span class="status-dot ${isActive}"></span>${u.name}</td>
+        <td>${u.email}</td>
+        <td><span class="role-badge ${u.role}">${u.role}</span></td>
+        <td>${isActive}</td>
+        <td>${u.last_login ? new Date(u.last_login).toLocaleString() : 'Never'}</td>
+        <td class="admin-actions">
+          <select onchange="changeRole('${u.id}', this.value)" ${u.role==='admin'?'disabled':''}>
+            <option value="analyst" ${u.role==='analyst'?'selected':''}>Analyst</option>
+            <option value="viewer" ${u.role==='viewer'?'selected':''}>Viewer</option>
+            <option value="admin" ${u.role==='admin'?'selected':''}>Admin</option>
+          </select>
+          ${u.role !== 'admin' ? `<button class="btn btn-ghost btn-sm" onclick="toggleActive('${u.id}', ${u.is_active?0:1})">${u.is_active?'Deactivate':'Activate'}</button>` : ''}
+        </td>
+      </tr>`;
+    }).join('');
+    document.getElementById('users-table').innerHTML = `
+      <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Last Login</th><th>Actions</th></tr></thead>
+      <tbody>${tbody}</tbody>`;
+
+    // Audit
+    const audit = await apiJSON('/api/admin/audit');
+    document.getElementById('audit-log').innerHTML = audit.slice(0, 50).map(a => `
+      <div class="audit-entry">
+        <div class="audit-action">${a.action} — ${a.resource || '—'}</div>
+        <div class="audit-meta">${a.user_name || 'System'} (${a.user_email || '—'}) · ${new Date(a.created_at).toLocaleString()} · IP: ${a.ip || '—'}</div>
+      </div>
+    `).join('') || '<div class="no-alerts">No audit logs yet</div>';
+
+  } catch (err) {
+    showToast('Failed to load admin data: ' + err.message, 'error');
+  }
+}
+
+async function changeRole(userId, role) {
+  try {
+    await apiJSON(`/api/admin/users/${userId}`, { method: 'PATCH', body: JSON.stringify({ role }) });
+    showToast('Role updated', 'success');
+    loadAdmin();
+  } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function toggleActive(userId, active) {
+  try {
+    await apiJSON(`/api/admin/users/${userId}`, { method: 'PATCH', body: JSON.stringify({ is_active: active }) });
+    showToast(active ? 'User activated' : 'User deactivated', 'success');
+    loadAdmin();
+  } catch (err) { showToast(err.message, 'error'); }
+}
+</script>
+</body>
+</html>

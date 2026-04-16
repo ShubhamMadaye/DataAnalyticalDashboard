@@ -1,0 +1,8 @@
+pandas
+scikit-learn
+xgboost
+numpy
+prophet
+matplotlib
+statsmodels
+scipy
